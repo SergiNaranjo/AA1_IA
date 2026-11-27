@@ -7,6 +7,7 @@
 #include "../core/texture_pool.hpp"
 #include "../iso/isoEngine.hpp"
 #include "Army.h"
+#include "Pathfinding.hpp"
 
 // FILE: the runtime - owns the isometric engine, texture pool and World; runs
 // input -> update -> render. Only place that knows both the AI-facing World
@@ -116,7 +117,16 @@ private:
     // influence map, with a marker on the selected agent. direction is +1
     // (next) or -1 (previous).
     void cycleSelectedAgent(int direction);
+    
 
+    void calculateSelectedPath(int tileX, int tileY);
+    void drawPath();
+    
+    PathfindingAlgorithm selectedAlgorithm_ = PathfindingAlgorithm::ASTAR;
+    PathResult currentPath_;
+    PathNode pathStart_;
+    PathNode pathGoal_;
+    bool hasPathGoal_ = false;
     TexturePool  texturePool_;
     isoEngineT  *iso_ = nullptr;
     World        world_;

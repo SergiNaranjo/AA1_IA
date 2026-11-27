@@ -103,6 +103,7 @@
     <ClCompile Include="engine\Game.cpp" />
     <ClCompile Include="engine\MapLoader.cpp" />
     <ClCompile Include="engine\World.cpp" />
+    <ClCompile Include="Pathfinding.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="core\deltatimer.hpp" />
@@ -122,6 +123,7 @@
     <ClInclude Include="engine\Vector2.hpp" />
     <ClInclude Include="engine\World.hpp" />
     <ClInclude Include="engine\WorldObject.hpp" />
+    <ClInclude Include="Pathfinding.hpp" />
     <ClInclude Include="SteeringBehaviors.hpp" />
     <ClInclude Include="SteeringBehaviour.hpp" />
   </ItemGroup>

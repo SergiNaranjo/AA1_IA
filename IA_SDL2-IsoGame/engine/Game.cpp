@@ -3,6 +3,13 @@
 // EXTEND: see the EXTEND-tagged spots below - processInput's key chain,
 // drawDecal's switch, weaponSuffix's switch, and drawObject's ObjectType
 // switch are the most common places to hook in new behaviour.
+//
+// RESUMEN (ES): implementación de la clase Game. Aquí se concentra todo el
+// bucle principal (entrada -> actualización -> dibujado), la cámara
+// isométrica, las animaciones de los agentes y, como parte de tu práctica,
+// el cálculo y dibujado de rutas (BFS / Dijkstra / Greedy / A*) para el
+// ejército. Los comentarios en español explican las partes importantes; los
+// comentarios en inglés son los que ya traía el proyecto.
 #include "Game.hpp"
 #include "DebugDraw.hpp"
 #include "MapLoader.hpp"
@@ -18,55 +25,64 @@
 #include <vector>
 #include <algorithm>
 
+// Todo lo que hay dentro de este namespace anónimo es PRIVADO a este .cpp
+// (equivale a "static"): constantes y funciones auxiliares de dibujado.
 namespace {
 
-// Cheap integer hash (no state, no lookup table) used to derive per-tile
-// ground variation deterministically from tile coordinates alone - the same
-// tile always looks the same, with nothing stored per-tile.
-uint32_t hashTile(int x, int y, uint32_t seed)
-{
-    uint32_t h = (uint32_t)(x * 374761393) ^ (uint32_t)(y * 668265263) ^ seed;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return h ^ (h >> 16);
-}
-
-// Ground is a single flat colour, code-drawn (no texture): a dark olive,
-// with the grid dots a clearly lighter step of the same hue so they stay
-// legible against the ground's own per-tile jitter.
-const SDL_Color kGroundBase = { 0x48, 0x53, 0x3F, 255 };
-const SDL_Color kGridColor  = { 0x6B, 0x7C, 0x5E, 255 };
-
-Uint8 clampByte(int v) { return (Uint8)std::max(0, std::min(255, v)); }
-
-// One asset's worth of flatness fixed by maths: +/-3 luminance per tile so
-// the ground isn't a single dead-flat colour, with zero extra art.
-SDL_Color jitteredGroundColor(int tx, int ty)
-{
-    int jitter = (int)(hashTile(tx, ty, 0) % 7) - 3;   // -3..+3
-    return SDL_Color{ clampByte(kGroundBase.r + jitter),
-                       clampByte(kGroundBase.g + jitter),
-                       clampByte(kGroundBase.b + jitter), 255 };
-}
-
-// A handful of decals (cracks / worn patches) scattered across the map by
-// the same per-tile hash - variety without a second art asset.
-// `decalModulus` is chosen so roughly 8 tiles map-wide get one, regardless
-// of map size.
-void drawDecal(int tx, int ty, int sx, int sy, float halfW, float halfH, int decalModulus)
-{
-    if (hashTile(tx, ty, 0xD3CA1u) % decalModulus != 0) {
-        return;
+    // Cheap integer hash (no state, no lookup table) used to derive per-tile
+    // ground variation deterministically from tile coordinates alone - the same
+    // tile always looks the same, with nothing stored per-tile.
+    // (ES) Hash determinista: dadas las coordenadas de una casilla siempre da el
+    // mismo número, así el suelo "aleatorio" no parpadea entre frames.
+    uint32_t hashTile(int x, int y, uint32_t seed)
+    {
+        uint32_t h = (uint32_t)(x * 374761393) ^ (uint32_t)(y * 668265263) ^ seed;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return h ^ (h >> 16);
     }
-    SDL_Renderer *r = Renderer::Instance()->getRenderer();
-    int kind = (int)(hashTile(tx, ty, 0xF00Du) % 2);
-    // EXTEND: add a new decal kind here (bump the % 2 above to match the new
-    // case count) - each case just needs to draw around (sx, sy) at a scale
-    // relative to halfW/halfH so it stays proportional to the tile size.
-    switch (kind) {
+
+    // Ground is a single flat colour, code-drawn (no texture): a dark olive,
+    // with the grid dots a clearly lighter step of the same hue so they stay
+    // legible against the ground's own per-tile jitter.
+    const SDL_Color kGroundBase = { 0x48, 0x53, 0x3F, 255 };
+    const SDL_Color kGridColor = { 0x6B, 0x7C, 0x5E, 255 };
+
+    // (ES) Limita un entero al rango 0..255 (un canal de color válido).
+    Uint8 clampByte(int v) { return (Uint8)std::max(0, std::min(255, v)); }
+
+    // One asset's worth of flatness fixed by maths: +/-3 luminance per tile so
+    // the ground isn't a single dead-flat colour, with zero extra art.
+    // (ES) Variación de brillo de -3 a +3 por casilla sobre el color base.
+    SDL_Color jitteredGroundColor(int tx, int ty)
+    {
+        int jitter = (int)(hashTile(tx, ty, 0) % 7) - 3;   // -3..+3
+        return SDL_Color{ clampByte(kGroundBase.r + jitter),
+                           clampByte(kGroundBase.g + jitter),
+                           clampByte(kGroundBase.b + jitter), 255 };
+    }
+
+    // A handful of decals (cracks / worn patches) scattered across the map by
+    // the same per-tile hash - variety without a second art asset.
+    // `decalModulus` is chosen so roughly 8 tiles map-wide get one, regardless
+    // of map size.
+    // (ES) Decoración del suelo: solo las casillas cuyo hash % decalModulus == 0
+    // llevan decal (unas 8 en todo el mapa). El tipo (grieta / mancha) también
+    // sale del hash.
+    void drawDecal(int tx, int ty, int sx, int sy, float halfW, float halfH, int decalModulus)
+    {
+        if (hashTile(tx, ty, 0xD3CA1u) % decalModulus != 0) {
+            return;
+        }
+        SDL_Renderer* r = Renderer::Instance()->getRenderer();
+        int kind = (int)(hashTile(tx, ty, 0xF00Du) % 2);
+        // EXTEND: add a new decal kind here (bump the % 2 above to match the new
+        // case count) - each case just needs to draw around (sx, sy) at a scale
+        // relative to halfW/halfH so it stays proportional to the tile size.
+        switch (kind) {
         case 0: {   // crack: a short dark zigzag
             SDL_SetRenderDrawColor(r, 0x2E, 0x36, 0x28, 255);
             int x0 = sx - (int)(halfW * 0.3f), y0 = sy;
-            int x1 = sx,                       y1 = sy - (int)(halfH * 0.25f);
+            int x1 = sx, y1 = sy - (int)(halfH * 0.25f);
             int x2 = sx + (int)(halfW * 0.3f), y2 = sy + (int)(halfH * 0.15f);
             SDL_RenderDrawLine(r, x0, y0, x1, y1);
             SDL_RenderDrawLine(r, x1, y1, x2, y2);
@@ -77,126 +93,148 @@ void drawDecal(int tx, int ty, int sx, int sy, float halfW, float halfH, int dec
             DebugDraw::filledDiamond(sx, sy, (int)(halfW * 0.4f), (int)(halfH * 0.4f), patch);
             break;
         }
+        }
     }
-}
 
-// A single grid corner dot, faded out with distance from the cursor so the
-// grid reads as a subtle cursor-local aid rather than a permanent overlay.
-void drawGridDot(int sx, int sy, int mouseX, int mouseY)
-{
-    float dx = (float)(sx - mouseX);
-    float dy = (float)(sy - mouseY);
-    float dist = std::sqrt(dx * dx + dy * dy);
-    const float fadeRadius = 700.0f;
-    float t = 1.0f - std::min(dist / fadeRadius, 1.0f);   // 1 near cursor, 0 far away
-    Uint8 alpha = (Uint8)(t * 255.0f);
-    if (alpha == 0) {
-        return;
+    // A single grid corner dot, faded out with distance from the cursor so the
+    // grid reads as a subtle cursor-local aid rather than a permanent overlay.
+    // (ES) Punto de la rejilla (tecla G): cuanto más lejos del ratón, más
+    // transparente (alpha baja hasta 0 a 700 px de distancia).
+    void drawGridDot(int sx, int sy, int mouseX, int mouseY)
+    {
+        float dx = (float)(sx - mouseX);
+        float dy = (float)(sy - mouseY);
+        float dist = std::sqrt(dx * dx + dy * dy);
+        const float fadeRadius = 700.0f;
+        float t = 1.0f - std::min(dist / fadeRadius, 1.0f);   // 1 near cursor, 0 far away
+        Uint8 alpha = (Uint8)(t * 255.0f);
+        if (alpha == 0) {
+            return;
+        }
+        SDL_Renderer* r = Renderer::Instance()->getRenderer();
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(r, kGridColor.r, kGridColor.g, kGridColor.b, alpha);
+        SDL_Rect dot = { sx - 2, sy - 2, 4, 4 };
+        SDL_RenderFillRect(r, &dot);
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
     }
-    SDL_Renderer *r = Renderer::Instance()->getRenderer();
-    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(r, kGridColor.r, kGridColor.g, kGridColor.b, alpha);
-    SDL_Rect dot = { sx - 2, sy - 2, 4, 4 };
-    SDL_RenderFillRect(r, &dot);
-    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
-}
 
-// Character art: the "FREE Animated Isometric Hero" pack (data/x180p_Spritesheets).
-// 16 facing directions at a 22.5-degree step, each direction its own pair of
-// files - a Body sheet and a separate Shadow sheet sharing the same frame
-// grid - per animation set. Frames are packed in a fixed-size grid (not a
-// single row): 180x180 cells, row-major, however many rows/cols the sheet
-// holds for that animation.
-//
-// Only Idle, WalkForward and Attack are wired up; Death/Jump/Run/Draw/Hit/
-// Strafe/WalkBack are also in data/ if you want to add them. The facing index (0..15) doubles as the angle
-// suffix via angleSuffix() below, and matches the pack's own convention:
-// 0 = up/north, going clockwise.
-const int   kNumDirections = 16;
-const int   kSpriteFrameSize = 180;
-const float kMovingSpeed = 5.0f;   // below this, the agent is "idle"
+    // Character art: the "FREE Animated Isometric Hero" pack (data/x180p_Spritesheets).
+    // 16 facing directions at a 22.5-degree step, each direction its own pair of
+    // files - a Body sheet and a separate Shadow sheet sharing the same frame
+    // grid - per animation set. Frames are packed in a fixed-size grid (not a
+    // single row): 180x180 cells, row-major, however many rows/cols the sheet
+    // holds for that animation.
+    //
+    // Only Idle, WalkForward and Attack are wired up; Death/Jump/Run/Draw/Hit/
+    // Strafe/WalkBack are also in data/ if you want to add them. The facing index (0..15) doubles as the angle
+    // suffix via angleSuffix() below, and matches the pack's own convention:
+    // 0 = up/north, going clockwise.
+    //
+    // (ES) Arte del personaje: 16 direcciones (cada 22.5º), cada una con su hoja
+    // de cuerpo y su hoja de sombra. Cada fotograma mide 180x180 px.
+    const int   kNumDirections = 16;
+    const int   kSpriteFrameSize = 180;
+    const float kMovingSpeed = 5.0f;   // below this, the agent is "idle"
+    // (ES) por debajo de esta velocidad el agente se anima como "idle" (parado)
 
 // Weapon variant -> the pack's filename suffix ("Idle_<suffix>", ...).
 // There is no Attack_Unarmed sheet, so Unarmed has no attack animation.
 // EXTEND: adding a Weapon (Game.hpp) means a case here (must match a real
 // data/x180p_Spritesheets/<Set>_<Suffix> folder) and adding it to the
 // preload loop in Game::init below.
-const char *weaponSuffix(Weapon w)
-{
-    switch (w) {
+    const char* weaponSuffix(Weapon w)
+    {
+        switch (w) {
         case Weapon::Sword: return "Sword";
         case Weapon::Bow:   return "Bow";
         default:            return "Unarmed";
-    }
-}
-bool weaponHasAttack(Weapon w) { return w != Weapon::Unarmed; }
-
-// Sprite anchor within a 180x180 frame: where the character's feet/shadow
-// touch the ground. Measured from the Shadow layer's ground-contact point,
-// which sits at a fixed pixel offset for every frame of a given animation
-// (idle) and only wobbles a few px with the baked walk-cycle gait - stable
-// enough for a single constant.
-const float kSpriteAnchorX = 90.0f;   // horizontal centre of the 180px-wide cell
-const float kSpriteAnchorY = 142.0f;  // ground line, ~38px up from the cell's bottom edge
-
-// "000".."337": the pack's angle suffix for facing index 0..15.
-std::string angleSuffix(int dir)
-{
-    char buf[4];
-    std::snprintf(buf, sizeof(buf), "%03d", (int)(dir * (360.0f / kNumDirections)));
-    return std::string(buf);
-}
-
-// Slice a sheet into its frame grid: fixed-size cells, row-major.
-std::vector<SDL_Rect> gridFrames(const Texture *sheet, int frameSize)
-{
-    std::vector<SDL_Rect> frames;
-    if (sheet == nullptr) {
-        return frames;
-    }
-    int cols = sheet->width  / frameSize;
-    int rows = sheet->height / frameSize;
-    for (int row = 0; row < rows; ++row) {
-        for (int col = 0; col < cols; ++col) {
-            SDL_Rect r;
-            setupRect(&r, col * frameSize, row * frameSize, frameSize, frameSize);
-            frames.push_back(r);
         }
     }
-    return frames;
-}
+    bool weaponHasAttack(Weapon w) { return w != Weapon::Unarmed; }
 
-// Map a screen-space direction vector to one of the kNumDirections facing
-// codes (0 = up/north, clockwise), matching the sprite pack's own angles.
-int dirFromScreenVec(float sx, float sy)
-{
-    // Screen space has +x right and +y down. Up is screen direction (0,-1).
-    float deg = std::atan2(sy, sx) * 180.0f / 3.14159265f; // 0 = right
-    float shifted = deg + 90.0f;                           // Up -> 0
-    if (shifted < 0.0f) {
-        shifted += 360.0f;
+    // Sprite anchor within a 180x180 frame: where the character's feet/shadow
+    // touch the ground. Measured from the Shadow layer's ground-contact point,
+    // which sits at a fixed pixel offset for every frame of a given animation
+    // (idle) and only wobbles a few px with the baked walk-cycle gait - stable
+    // enough for a single constant.
+    // (ES) Punto del sprite donde están los pies: se dibuja el sprite de modo que
+    // ese punto coincida con la posición del agente en pantalla.
+    const float kSpriteAnchorX = 90.0f;   // horizontal centre of the 180px-wide cell
+    const float kSpriteAnchorY = 142.0f;  // ground line, ~38px up from the cell's bottom edge
+
+    // "000".."337": the pack's angle suffix for facing index 0..15.
+    // (ES) Convierte el índice de dirección (0..15) en el sufijo de ángulo del
+    // nombre de archivo, p. ej. 1 -> "022" (22.5º truncado a entero).
+    std::string angleSuffix(int dir)
+    {
+        char buf[4];
+        std::snprintf(buf, sizeof(buf), "%03d", (int)(dir * (360.0f / kNumDirections)));
+        return std::string(buf);
     }
-    float step = 360.0f / kNumDirections;
-    return (int)((shifted + step * 0.5f) / step) % kNumDirections;
-}
+
+    // Slice a sheet into its frame grid: fixed-size cells, row-major.
+    // (ES) Corta una hoja de sprites en fotogramas de frameSize x frameSize,
+    // recorriendo fila a fila. Así cada animación no necesita saber cuántos
+    // fotogramas tiene: se deduce del tamaño de la imagen.
+    std::vector<SDL_Rect> gridFrames(const Texture* sheet, int frameSize)
+    {
+        std::vector<SDL_Rect> frames;
+        if (sheet == nullptr) {
+            return frames;
+        }
+        int cols = sheet->width / frameSize;
+        int rows = sheet->height / frameSize;
+        for (int row = 0; row < rows; ++row) {
+            for (int col = 0; col < cols; ++col) {
+                SDL_Rect r;
+                setupRect(&r, col * frameSize, row * frameSize, frameSize, frameSize);
+                frames.push_back(r);
+            }
+        }
+        return frames;
+    }
+
+    // Map a screen-space direction vector to one of the kNumDirections facing
+    // codes (0 = up/north, clockwise), matching the sprite pack's own angles.
+    // (ES) Convierte un vector de movimiento en pantalla en una de las 16
+    // direcciones del sprite: atan2 da el ángulo, se rota 90º para que "arriba"
+    // sea 0 y se redondea al sector de 22.5º más cercano.
+    int dirFromScreenVec(float sx, float sy)
+    {
+        // Screen space has +x right and +y down. Up is screen direction (0,-1).
+        float deg = std::atan2(sy, sx) * 180.0f / 3.14159265f; // 0 = right
+        float shifted = deg + 90.0f;                           // Up -> 0
+        if (shifted < 0.0f) {
+            shifted += 360.0f;
+        }
+        float step = 360.0f / kNumDirections;
+        return (int)((shifted + step * 0.5f) / step) % kNumDirections;
+    }
 
 } // namespace
 
+// (ES) Constructor 1: mapa vacío del tamaño indicado (en casillas).
 Game::Game(int mapWidthTiles, int mapHeightTiles, int tileSize)
 {
     init(mapWidthTiles, mapHeightTiles, tileSize);
 }
 
-Game::Game(const std::string &mapPath, int tileSize)
+// (ES) Constructor 2: carga el tamaño y los objetos (árboles, muros...) desde
+// un archivo .map. Primero se inicializa el mundo y luego se añaden los
+// objetos, porque addObject necesita que world_ ya exista.
+Game::Game(const std::string& mapPath, int tileSize)
 {
     MapData map;
     loadMapFile(mapPath, map);   // on failure: defaults (64x64, no objects)
     init(map.width, map.height, tileSize);
-    for (const MapObjectSpec &spec : map.objects) {
+    for (const MapObjectSpec& spec : map.objects) {
         world_.addObject(spec.type, spec.tileX, spec.tileY, spec.tileIndex);
     }
 }
 
+// (ES) Inicialización común: crea el motor isométrico, carga texturas y
+// construye el World con el tamaño de casilla ya corregido por el motor.
 void Game::init(int mapWidthTiles, int mapHeightTiles, int tileSize)
 {
     // Isometric engine + tile-set-only isoMap (the actual tile grid is World's).
@@ -234,6 +272,7 @@ void Game::init(int mapWidthTiles, int mapHeightTiles, int tileSize)
     DeltaTimer::Instance()->deltaTimerInit();
 }
 
+// (ES) Destructor: libera el motor isométrico (reservado con "new" en init).
 Game::~Game()
 {
     if (iso_ != nullptr) {
@@ -241,9 +280,12 @@ Game::~Game()
     }
 }
 
-void Game::showLoadingScreen(const std::string &what, float progress)
+// (ES) Pantalla de carga: dibuja una barra de progreso y, sobre todo,
+// procesa los eventos para que Windows no marque la ventana como "No responde"
+// mientras se cargan cientos de imágenes.
+void Game::showLoadingScreen(const std::string& what, float progress)
 {
-    SDL_Renderer *r = Renderer::Instance()->getRenderer();
+    SDL_Renderer* r = Renderer::Instance()->getRenderer();
 
     // Pump the event queue. Without this, Windows sees a program that hasn't
     // touched its message queue in seconds, greys the window out and labels
@@ -255,7 +297,7 @@ void Game::showLoadingScreen(const std::string &what, float progress)
             running_ = false;   // run() then returns immediately
         }
         else if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
-                 event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+            event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
             running_ = false;
         }
     }
@@ -283,6 +325,10 @@ void Game::showLoadingScreen(const std::string &what, float progress)
     (void)what;   // label is for the log line in ensureWeaponTextures
 }
 
+// (ES) Carga (una sola vez por arma) todas las hojas de sprites: Idle,
+// WalkForward y, si el arma ataca, Attack; cuerpo + sombra; 16 direcciones.
+// loadedWeapons_ evita recargar. Se carga bajo demanda para no gastar ~700 MB
+// de memoria de GPU al arrancar.
 void Game::ensureWeaponTextures(Weapon weapon)
 {
     // Already loaded? Nothing to do - this is called on every animator
@@ -307,12 +353,12 @@ void Game::ensureWeaponTextures(Weapon weapon)
     Logger::Instance()->writeToLog(label + "...", "runlog.txt");
 
     int total = (int)sets.size() * kNumDirections * 2;
-    int done  = 0;
-    for (const std::string &set : sets) {
+    int done = 0;
+    for (const std::string& set : sets) {
         std::string dir = "data/x180p_Spritesheets/" + set + "/";
         for (int d = 0; d < kNumDirections; ++d) {
             std::string angle = angleSuffix(d);
-            texturePool_.AddTexture(dir + set + "_Body_"   + angle + ".png");
+            texturePool_.AddTexture(dir + set + "_Body_" + angle + ".png");
             texturePool_.AddTexture(dir + set + "_Shadow_" + angle + ".png");
             done += 2;
             // Every 8th sheet: redraw the bar and let the OS see us alive.
@@ -324,6 +370,10 @@ void Game::ensureWeaponTextures(Weapon weapon)
     }
 }
 
+// (ES) Construye un Animator para un arma: por cada una de las 16
+// direcciones registra las animaciones "walk<d>", "idle<d>" y "attack<d>"
+// (esta última solo si el arma ataca). El nombre incluye la dirección, así
+// luego basta con hacer play("walk" + facing).
 Animator Game::makeCharacterAnimator(Weapon weapon)
 {
     // Build a walk + idle + (if the weapon has one) attack animation for each
@@ -338,18 +388,18 @@ Animator Game::makeCharacterAnimator(Weapon weapon)
     ensureWeaponTextures(weapon);
 
     Animator anim;
-    std::string idleSet   = std::string("Idle_")        + weaponSuffix(weapon);
-    std::string walkSet   = std::string("WalkForward_") + weaponSuffix(weapon);
-    std::string attackSet = std::string("Attack_")      + weaponSuffix(weapon);
+    std::string idleSet = std::string("Idle_") + weaponSuffix(weapon);
+    std::string walkSet = std::string("WalkForward_") + weaponSuffix(weapon);
+    std::string attackSet = std::string("Attack_") + weaponSuffix(weapon);
 
     for (int d = 0; d < kNumDirections; ++d) {
         std::string angle = angleSuffix(d);
 
-        Texture *walkBody   = texturePool_.GetTexture(walkSet + "_Body_"   + angle + ".png");
-        Texture *walkShadow = texturePool_.GetTexture(walkSet + "_Shadow_" + angle + ".png");
+        Texture* walkBody = texturePool_.GetTexture(walkSet + "_Body_" + angle + ".png");
+        Texture* walkShadow = texturePool_.GetTexture(walkSet + "_Shadow_" + angle + ".png");
         if (walkBody != nullptr) {
             Animation walk;
-            walk.sheet       = walkBody;
+            walk.sheet = walkBody;
             walk.shadowSheet = walkShadow;
             walk.frameSeconds = 0.03f;
             walk.loop = true;
@@ -357,11 +407,11 @@ Animator Game::makeCharacterAnimator(Weapon weapon)
             anim.add("walk" + std::to_string(d), walk);
         }
 
-        Texture *idleBody   = texturePool_.GetTexture(idleSet + "_Body_"   + angle + ".png");
-        Texture *idleShadow = texturePool_.GetTexture(idleSet + "_Shadow_" + angle + ".png");
+        Texture* idleBody = texturePool_.GetTexture(idleSet + "_Body_" + angle + ".png");
+        Texture* idleShadow = texturePool_.GetTexture(idleSet + "_Shadow_" + angle + ".png");
         if (idleBody != nullptr) {
             Animation idle;
-            idle.sheet       = idleBody;
+            idle.sheet = idleBody;
             idle.shadowSheet = idleShadow;
             idle.frameSeconds = 0.08f;
             idle.loop = true;
@@ -370,11 +420,11 @@ Animator Game::makeCharacterAnimator(Weapon weapon)
         }
 
         if (weaponHasAttack(weapon)) {
-            Texture *attackBody   = texturePool_.GetTexture(attackSet + "_Body_"   + angle + ".png");
-            Texture *attackShadow = texturePool_.GetTexture(attackSet + "_Shadow_" + angle + ".png");
+            Texture* attackBody = texturePool_.GetTexture(attackSet + "_Body_" + angle + ".png");
+            Texture* attackShadow = texturePool_.GetTexture(attackSet + "_Shadow_" + angle + ".png");
             if (attackBody != nullptr) {
                 Animation attack;
-                attack.sheet       = attackBody;
+                attack.sheet = attackBody;
                 attack.shadowSheet = attackShadow;
                 attack.frameSeconds = 0.025f;
                 attack.loop = false;   // one-shot: play() resets to frame 0, then holds the last frame
@@ -386,6 +436,10 @@ Animator Game::makeCharacterAnimator(Weapon weapon)
     return anim;
 }
 
+// (ES) Mantiene los vectores animators_/facing_/weapons_/attacking_ con el
+// mismo tamaño que world_.agents (alineados por índice). Si el ejército
+// añade agentes, aquí se les crea su animador. Hay que llamarla antes de
+// indexar cualquiera de esos vectores.
 void Game::ensureAgentVisuals()
 {
     // Keep one animator + facing + weapon per agent, created lazily as agents appear.
@@ -397,6 +451,9 @@ void Game::ensureAgentVisuals()
     }
 }
 
+// (ES) Cada frame: elige "idle" o "walk" según la velocidad del agente y
+// orienta el sprite hacia donde se mueve. Si está en mitad de un ataque, el
+// ataque tiene prioridad hasta que termine.
 void Game::updateAnimations(float dt)
 {
     ensureAgentVisuals();
@@ -407,28 +464,34 @@ void Game::updateAnimations(float dt)
             animators_[i].update(dt);
             if (animators_[i].finished()) {
                 attacking_[i] = false;
-            } else {
+            }
+            else {
                 continue;
             }
         }
 
-        const Agent &a = world_.agents[i];
+        const Agent& a = world_.agents[i];
         float speed = a.velocity.length();
 
         std::string motion;
         if (speed < kMovingSpeed) {
             motion = "idle";           // keep the last facing while stopped
-        } else {
+        }
+        else {
             motion = "walk";
             // Face the way we move, in screen space (project velocity to iso).
+            // (ES) La velocidad está en coordenadas de mundo; se proyecta a
+            // isométrico (x - y, (x + y) / 2) para saber hacia dónde mira en pantalla.
             facing_[i] = dirFromScreenVec(a.velocity.x - a.velocity.y,
-                                          (a.velocity.x + a.velocity.y) * 0.5f);
+                (a.velocity.x + a.velocity.y) * 0.5f);
         }
         animators_[i].play(motion + std::to_string(facing_[i]));
         animators_[i].update(dt);
     }
 }
 
+// (ES) Tab: cambia el arma del agente seleccionado (Unarmed -> Sword -> Bow
+// -> Unarmed) y reconstruye su animador con las hojas de la nueva arma.
 void Game::cycleWeapon()
 {
     ensureAgentVisuals();
@@ -441,15 +504,18 @@ void Game::cycleWeapon()
     // add a case here for a new Weapon (see the enum in Game.hpp).
     Weapon next;
     switch (weapons_[i]) {
-        case Weapon::Unarmed: next = Weapon::Sword;   break;
-        case Weapon::Sword:   next = Weapon::Bow;     break;
-        default:              next = Weapon::Unarmed; break;
+    case Weapon::Unarmed: next = Weapon::Sword;   break;
+    case Weapon::Sword:   next = Weapon::Bow;     break;
+    default:              next = Weapon::Unarmed; break;
     }
     weapons_[i] = next;
     animators_[i] = makeCharacterAnimator(next);   // rebuild against the new weapon's sheets
     attacking_[i] = false;
 }
 
+// (ES) Espacio: lanza la animación de ataque del agente seleccionado en la
+// dirección en que mira. No hace nada si va desarmado (no hay hoja de ataque)
+// o si ya está atacando.
 void Game::triggerAttack()
 {
     ensureAgentVisuals();
@@ -469,6 +535,9 @@ void Game::triggerAttack()
     attacking_[i] = true;
 }
 
+// (ES) Flechas izquierda/derecha: cambia el agente seleccionado. El módulo
+// con corrección (idx < 0 -> += n) hace que la selección dé la vuelta en
+// ambos sentidos (del último al primero y viceversa).
 void Game::cycleSelectedAgent(int direction)
 {
     if (world_.agents.empty()) {
@@ -482,11 +551,151 @@ void Game::cycleSelectedAgent(int direction)
     selectedAgentIndex_ = (size_t)idx;
 }
 
+// ============================================================================
+// PATHFINDING (tu práctica)
+// ============================================================================
+
+// (ES) Calcula la ruta desde el centroide del ejército hasta la casilla
+// (tileX, tileY) con el algoritmo activo (selectedAlgorithm_) y guarda el
+// resultado en currentPath_. También imprime por consola las métricas
+// (coste, nodos explorados, tiempo) para poder comparar los algoritmos.
+void Game::calculateSelectedPath(int tileX, int tileY)
+{
+    // Limpiar la ruta anterior.
+    currentPath_ = PathResult();
+
+    // No calcular rutas si el ejército está vacío.
+    if (army_.size() == 0)
+    {
+        hasPathGoal_ = false;
+        return;
+    }
+
+    // Comprobar que el destino está dentro del mapa.
+    if (!world_.inBounds(tileX, tileY))
+        return;
+
+    // Obtener el centroide del ejército.
+    // (ES) Se calcula UNA ruta para todo el grupo, saliendo de su posición media.
+    Vector2 startPosition = army_.centroid();
+
+    // Convertir el centroide a coordenadas de casilla.
+    world_.worldToTile(startPosition, pathStart_.x, pathStart_.y);
+
+    // Guardar el destino.
+    // (ES) hasPathGoal_ permite recalcular al cambiar de algoritmo (teclas 1-4)
+    // sin tener que volver a hacer clic.
+    pathGoal_.x = tileX;
+    pathGoal_.y = tileY;
+    hasPathGoal_ = true;
+
+    // Calcular la ruta.
+    currentPath_ = findPath(
+        world_,
+        pathStart_,
+        pathGoal_,
+        selectedAlgorithm_
+    );
+
+    // (ES) Nombre del algoritmo, solo para el mensaje de consola.
+    const char* algorithmName = "";
+
+    switch (selectedAlgorithm_)
+    {
+    case PathfindingAlgorithm::BFS:
+        algorithmName = "BFS";
+        break;
+
+    case PathfindingAlgorithm::DIJKSTRA:
+        algorithmName = "Dijkstra";
+        break;
+
+    case PathfindingAlgorithm::GREEDY:
+        algorithmName = "Greedy";
+        break;
+
+    case PathfindingAlgorithm::ASTAR:
+        algorithmName = "A*";
+        break;
+    }
+
+    if (currentPath_.found)
+    {
+        printf(
+            "Pathfinding: %s | Coste: %.2f | Nodos explorados: %zu | Tiempo: %.4f ms\n",
+            algorithmName,
+            currentPath_.cost,
+            currentPath_.exploredNodes,
+            currentPath_.calculationTimeMs
+        );
+    }
+    else
+    {
+        printf("Pathfinding (%s): no se ha encontrado una ruta.\n", algorithmName);
+    }
+}
+
+// (ES) Dibuja la ruta actual: una línea amarilla uniendo el centro de cada
+// casilla consecutiva y un cuadrado en la casilla destino.
+void Game::drawPath()
+{
+    // CORREGIDO: antes era `if (currentPath_.found || currentPath_.path.empty())`,
+    // que salía justo cuando SÍ había ruta (found == true) y por eso nunca
+    // se dibujaba. Ahora sale solo si NO hay ruta o está vacía.
+    if (!currentPath_.found || currentPath_.path.empty())
+        return;
+
+    SDL_Renderer* renderer = Renderer::Instance()->getRenderer();
+
+    SDL_SetRenderDrawColor(renderer, 255, 220, 0, 255);   // amarillo
+
+    // (ES) La ruta está en casillas: cada casilla -> centro en mundo
+    // (tileCenter) -> posición en pantalla isométrica (worldToScreen).
+    for (size_t i = 1; i < currentPath_.path.size(); i++)
+    {
+        Vector2 previous = world_.tileCenter(
+            currentPath_.path[i - 1].x,
+            currentPath_.path[i - 1].y
+        );
+
+        Vector2 current = world_.tileCenter(
+            currentPath_.path[i].x,
+            currentPath_.path[i].y
+        );
+
+        int x1, y1, x2, y2;
+
+        worldToScreen(previous, x1, y1);
+        worldToScreen(current, x2, y2);
+
+        SDL_RenderDrawLine(renderer, x1, y1, x2, y2);
+    }
+
+    // (ES) Marcador cuadrado de 10x10 px sobre la casilla destino.
+    int goalX, goalY;
+
+    worldToScreen(
+        world_.tileCenter(pathGoal_.x, pathGoal_.y),
+        goalX,
+        goalY
+    );
+
+    SDL_Rect marker = { goalX - 5, goalY - 5, 10, 10 };
+
+    SDL_RenderFillRect(renderer, &marker);
+}
+
+// ============================================================================
+// CONVERSIÓN MUNDO <-> PANTALLA (isométrica)
+// ============================================================================
+
 // WATCH OUT: worldToScreen and screenToWorld below must stay exact inverses
 // of each other (every on-screen thing - ground, agents, mouse-picking - goes
 // through one or the other). If you change the maths in one, mirror it in
 // the other, or clicking a tile stops matching what's drawn there.
-void Game::worldToScreen(const Vector2 &world, int &screenX, int &screenY) const
+// (ES) worldToScreen: punto del mundo (2D plano) -> píxel en pantalla.
+// Aplica zoom y desplazamiento de cámara y luego la proyección isométrica.
+void Game::worldToScreen(const Vector2& world, int& screenX, int& screenY) const
 {
     point2DT p;
     p.x = world.x * iso_->zoomLevel + iso_->scrollX;
@@ -496,6 +705,8 @@ void Game::worldToScreen(const Vector2 &world, int &screenX, int &screenY) const
     screenY = (int)p.y;
 }
 
+// (ES) screenToWorld: la operación inversa; sirve para saber qué casilla hay
+// bajo el ratón (selección de destino al hacer clic).
 Vector2 Game::screenToWorld(int screenX, int screenY) const
 {
     // Inverse of worldToScreen: run the camera's scroll offset through the
@@ -514,12 +725,15 @@ Vector2 Game::screenToWorld(int screenX, int screenY) const
     return Vector2(centered.x / iso_->zoomLevel, centered.y / iso_->zoomLevel);
 }
 
+// (ES) Punto del mundo que está en el centro de la pantalla (se usa para
+// hacer zoom alrededor del centro).
 Vector2 Game::screenCenterWorldPos() const
 {
     return screenToWorld((int)(WINDOW_WIDTH * 0.5f), (int)(WINDOW_HEIGHT * 0.5f));
 }
 
-void Game::centerCameraOn(const Vector2 &worldPos)
+// (ES) Centra la cámara en un punto del mundo (p. ej. al empezar sobre el ejército).
+void Game::centerCameraOn(const Vector2& worldPos)
 {
     point2DT p;
     p.x = worldPos.x;
@@ -527,7 +741,9 @@ void Game::centerCameraOn(const Vector2 &worldPos)
     isoEngineCenterMap(iso_, &p, NULL);
 }
 
-point2DT Game::mapScrollForCenterOn(const Vector2 &worldPos) const
+// (ES) Calcula, sin mover la cámara, el desplazamiento que haría falta para
+// centrar un punto del mundo. Lo usa clampCameraToMap para saber los límites.
+point2DT Game::mapScrollForCenterOn(const Vector2& worldPos) const
 {
     // Same formula isoEngineCenterMap uses (iso/isoEngine.cpp), minus the
     // GAME_MODE_OBJECT_FOCUS branch we never use, and without touching iso_.
@@ -536,8 +752,8 @@ point2DT Game::mapScrollForCenterOn(const Vector2 &worldPos) const
     p.y = worldPos.y;
     isoEngineConvert2dToIso(&p);
 
-    float zoom    = iso_->zoomLevel;
-    float offsetX = WINDOW_WIDTH  / zoom * 0.5f;
+    float zoom = iso_->zoomLevel;
+    float offsetX = WINDOW_WIDTH / zoom * 0.5f;
     float offsetY = WINDOW_HEIGHT / zoom * 0.5f;
 
     point2DT scroll;
@@ -546,6 +762,9 @@ point2DT Game::mapScrollForCenterOn(const Vector2 &worldPos) const
     return scroll;
 }
 
+// (ES) Impide que la cámara se salga del mapa: calcula el rango permitido de
+// scroll usando las 4 esquinas del mapa (más un margen de 4 casillas) y
+// recorta la posición de la cámara a ese rango.
 void Game::clampCameraToMap()
 {
     // Bound mapScroll2Dpos itself (the same continuous accumulator WASD and
@@ -558,7 +777,7 @@ void Game::clampCameraToMap()
     // so the allowed tile rectangle isn't an axis-aligned box in scroll
     // space - bound it using all 4 corners, not just 2 opposite ones.
     const int margin = 4;   // tiles of "overscroll" allowed past the edge
-    int xs[2] = { -margin, world_.widthTiles  - 1 + margin };
+    int xs[2] = { -margin, world_.widthTiles - 1 + margin };
     int ys[2] = { -margin, world_.heightTiles - 1 + margin };
 
     float loX = 0.0f, hiX = 0.0f, loY = 0.0f, hiY = 0.0f;
@@ -570,7 +789,8 @@ void Game::clampCameraToMap()
                 loX = hiX = s.x;
                 loY = hiY = s.y;
                 first = false;
-            } else {
+            }
+            else {
                 loX = std::min(loX, s.x); hiX = std::max(hiX, s.x);
                 loY = std::min(loY, s.y); hiY = std::max(hiY, s.y);
             }
@@ -587,6 +807,9 @@ void Game::clampCameraToMap()
     }
 }
 
+// (ES) Calcula posiciones en una rejilla centrada en `center` para
+// `numOfAgents` agentes (para colocar un ejército en formación de cuadrícula).
+// Es una función libre (no pertenece a Game) y no está declarada en el .hpp.
 std::vector<Vector2> getGridPositions(Vector2 center, size_t numOfAgents, float spacing = 32.0f)
 {
     std::vector<Vector2> positions;
@@ -595,16 +818,21 @@ std::vector<Vector2> getGridPositions(Vector2 center, size_t numOfAgents, float 
     if (numOfAgents == 0) return positions;
 
     // std::ceil ??????????
+    // (ES) Respuesta a tu duda: ceil redondea HACIA ARRIBA para que siempre
+    // quepan todos los agentes. Ej: 10 agentes -> sqrt = 3.16 -> 4 columnas;
+    // filas = ceil(10 / 4) = 3.
     int cols = static_cast<int>(std::ceil(std::sqrt(numOfAgents)));
     int rows = static_cast<int>(std::ceil(static_cast<float>(numOfAgents) / cols));
 
     // Center the grid over the target point
+    // (ES) Desplazamiento para que la rejilla quede centrada en el punto, no
+    // con su esquina superior izquierda en él.
     float offsetX = (cols - 1) * spacing * 0.5f;
     float offsetY = (rows - 1) * spacing * 0.5f;
 
     for (size_t i = 0; i < numOfAgents; ++i) {
-        int r = i / cols;
-        int c = i % cols;
+        int r = i / cols;   // fila del agente i
+        int c = i % cols;   // columna del agente i
 
         Vector2 pos;
         pos.x = center.x + (c * spacing) - offsetX;
@@ -615,26 +843,44 @@ std::vector<Vector2> getGridPositions(Vector2 center, size_t numOfAgents, float 
     return positions;
 }
 
+// (ES) Clic izquierdo: convierte la posición del ratón en casilla, calcula la
+// ruta hasta ella y, solo si existe, ordena al ejército moverse hacia allí.
 void Game::updateMouseTarget()
 {
     if (world_.agents.empty() || selectedAgentIndex_ >= world_.agents.size()) {
         return;
     }
 
+    // Ratón (píxeles) -> mundo -> casilla.
     int mouseX, mouseY;
     SDL_GetMouseState(&mouseX, &mouseY);
     Vector2 worldPos = screenToWorld(mouseX, mouseY);
 
     int tileX, tileY;
     world_.worldToTile(worldPos, tileX, tileY);
-    if (world_.inBounds(tileX, tileY)) {
+    if (world_.inBounds(tileX, tileY))
+    {
+        calculateSelectedPath(tileX, tileY);
 
-        // AA1: el clic es el punto de llegada de TODO el ejercito
-        army_.setObjective(world_.tileCenter(tileX, tileY));
-
+        // (ES) Si no hay ruta (destino bloqueado o inalcanzable) el ejército
+        // no recibe objetivo y se queda donde está.
+        if (currentPath_.found)
+        {
+            // El ejército conserva su sistema de movimiento actual.
+            // (ES) La ruta calculada se dibuja y se compara por consola, pero
+            // el movimiento sigue siendo el de los steering behaviors hacia el destino.
+            army_.setObjective(world_.tileCenter(tileX, tileY));
+        }
     }
 }
 
+// ============================================================================
+// ENTRADA Y BUCLE PRINCIPAL
+// ============================================================================
+
+// (ES) Procesa todos los eventos pendientes de SDL (teclado, ratón, ventana).
+// Es una cadena de else-if: cada evento entra en como mucho una rama.
+// Teclas de tu práctica: 1 = BFS, 2 = Dijkstra, 3 = Greedy, 4 = A*.
 void Game::processInput()
 {
     // EXTEND: new keybinding? Add an `else if` below matching the pattern
@@ -646,7 +892,7 @@ void Game::processInput()
             running_ = false;
         }
         else if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
-                 event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+            event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
             // Deliberately both halves of the keypress: quitting shouldn't
             // depend on the window happening to hold focus for the whole of
             // it. (Alt+F4 and the window's close box arrive as SDL_QUIT.)
@@ -659,28 +905,28 @@ void Game::processInput()
             Renderer::Instance()->toggleFullscreen();
         }
         else if (event.type == SDL_WINDOWEVENT &&
-                 (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
-                  event.window.event == SDL_WINDOWEVENT_RESIZED)) {
+            (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                event.window.event == SDL_WINDOWEVENT_RESIZED)) {
             // WINDOW_WIDTH/HEIGHT are the screen size the camera maths uses,
             // so they have to follow the window - see renderer.hpp.
             Renderer::Instance()->refreshWindowSize();
         }
         else if (event.type == SDL_KEYUP &&
-                 (event.key.keysym.scancode == SDL_SCANCODE_F1 || event.key.keysym.scancode == SDL_SCANCODE_I)) {
+            (event.key.keysym.scancode == SDL_SCANCODE_F1 || event.key.keysym.scancode == SDL_SCANCODE_I)) {
             // I is a second binding alongside F1 - on plenty of laptops F1 is
             // a media/brightness key by default (needs Fn+F1 for the actual
             // F1 keycode) and silently does nothing otherwise, so debug mode
             // shouldn't be reachable only through it.
-            debugMode_ = !debugMode_;
+            debugMode_ = !debugMode_;   // (ES) F1 / I: activa o desactiva el modo debug
         }
         else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_G) {
-            showGrid_ = !showGrid_;
+            showGrid_ = !showGrid_;     // (ES) G: muestra u oculta la rejilla de puntos
         }
         else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_TAB) {
-            cycleWeapon();
+            cycleWeapon();              // (ES) Tab: cambia el arma
         }
         else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_SPACE) {
-            triggerAttack();
+            triggerAttack();            // (ES) Espacio: ataque
         }
         else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_LEFT) {
             // Selects which agent Click sets the target of, and (F1) whose
@@ -695,6 +941,7 @@ void Game::processInput()
             // Zoom around the screen centre, not whatever tile the mouse
             // happens to be over (that could be anywhere, including past the
             // map edge right after edge-scrolling, landing you in empty space).
+            // (ES) Rueda del ratón: zoom centrado en el medio de la pantalla.
             Vector2 centerWorld = screenCenterWorldPos();
             point2DT center;
             center.x = centerWorld.x;
@@ -710,11 +957,46 @@ void Game::processInput()
         else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
             // Set the steering target on click, not continuously on hover.
             // (updateMouseTarget reads the mouse position itself, fresh.)
+            // (ES) Clic izquierdo: calcula la ruta y da el objetivo al ejército.
             updateMouseTarget();
+        }
+        // ---- Selección de algoritmo de pathfinding (teclas 1..4) ----
+        // (ES) Cada tecla cambia el algoritmo activo y, si ya hay un destino,
+        // recalcula la ruta al instante para comparar resultados en consola.
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_1)
+        {
+            selectedAlgorithm_ = PathfindingAlgorithm::BFS;
+
+            if (hasPathGoal_)
+                calculateSelectedPath(pathGoal_.x, pathGoal_.y);
+        }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_2)
+        {
+            selectedAlgorithm_ = PathfindingAlgorithm::DIJKSTRA;
+
+            if (hasPathGoal_)
+                calculateSelectedPath(pathGoal_.x, pathGoal_.y);
+        }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_3)
+        {
+            selectedAlgorithm_ = PathfindingAlgorithm::GREEDY;
+
+            if (hasPathGoal_)
+                calculateSelectedPath(pathGoal_.x, pathGoal_.y);
+        }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_4)
+        {
+            selectedAlgorithm_ = PathfindingAlgorithm::ASTAR;
+
+            if (hasPathGoal_)
+                calculateSelectedPath(pathGoal_.x, pathGoal_.y);
         }
     }
 }
 
+// (ES) Lógica de cada frame (dt = segundos desde el frame anterior):
+// cámara (WASD y scroll por bordes), límites de cámara, y avance de la IA
+// (world_, army_) y de las animaciones.
 void Game::update(float dt)
 {
     float step = iso_->mapScrollSpeed * dt;
@@ -722,7 +1004,7 @@ void Game::update(float dt)
     // Camera scrolling: WASD. (Arrow keys are Left/Right = cycle selected
     // agent, see processInput - Up/Down are free but left unbound rather
     // than half-repurposing the arrow cluster.)
-    const Uint8 *keys = SDL_GetKeyboardState(NULL);
+    const Uint8* keys = SDL_GetKeyboardState(NULL);
     Vector2 scroll(0.0f, 0.0f);
     if (keys[SDL_SCANCODE_W]) scroll.y += step;
     if (keys[SDL_SCANCODE_S]) scroll.y -= step;
@@ -745,20 +1027,32 @@ void Game::update(float dt)
     clampCameraToMap();
 
     // Advance the AI, then sync each agent's animation to its motion.
+    // (ES) Primero se mueve la IA (mundo y ejército) y después se sincronizan
+    // las animaciones con el movimiento resultante.
     world_.update(dt);
     army_.update(dt);
     updateAnimations(dt);
 }
 
+// ============================================================================
+// DIBUJADO
+// ============================================================================
+
+// (ES) Orden de dibujado (de atrás hacia delante):
+//   1. fondo, 2. suelo, 3. ruta amarilla, 4. mapa de influencia (debug),
+//   5. objetos y agentes ordenados por profundidad, 6. overlay de debug.
 void Game::render()
 {
-    SDL_Renderer *r = Renderer::Instance()->getRenderer();
+    SDL_Renderer* r = Renderer::Instance()->getRenderer();
     SDL_SetRenderDrawColor(r, 0x3b, 0x3b, 0x3b, 0x00);
     SDL_RenderClear(r);
 
     // Flat ground first: code-drawn (no texture), windowed to the visible
     // tiles, so it scales with World::tileSize automatically.
     drawGround();
+    // (ES) La ruta se dibuja justo encima del suelo, pero por debajo de
+    // objetos y agentes.
+    drawPath();
 
     // Influence-map overlay (F1): tint each tile by the selected agent's own
     // influenceAt (Left/Right cycles which agent, when there's more than
@@ -768,7 +1062,7 @@ void Game::render()
         if (selectedAgentIndex_ >= world_.agents.size()) {
             selectedAgentIndex_ = 0;
         }
-        const Agent &inspected = world_.agents[selectedAgentIndex_];
+        const Agent& inspected = world_.agents[selectedAgentIndex_];
         float halfW = world_.tileSize * iso_->zoomLevel;
         float halfH = (world_.tileSize * 0.5f) * iso_->zoomLevel;
         for (int y = 0; y < world_.heightTiles; ++y) {
@@ -782,7 +1076,7 @@ void Game::render()
                 float mag = std::min(std::fabs(v), 1.0f);
                 SDL_Color c = (v > 0.0f)
                     ? SDL_Color{ 0xff, 0x60, 0x00, (Uint8)(mag * 160) }   // positive: warm
-                    : SDL_Color{ 0x00, 0x90, 0xff, (Uint8)(mag * 160) };  // negative: cool
+                : SDL_Color{ 0x00, 0x90, 0xff, (Uint8)(mag * 160) };  // negative: cool
                 DebugDraw::filledDiamond(sx, sy, (int)halfW, (int)halfH, c);
             }
         }
@@ -794,26 +1088,30 @@ void Game::render()
     // The ground is flat, so this gives the same occlusion as full row
     // integration, but every sprite is always drawn (culled only by SDL against
     // the screen), so objects near the screen borders don't flicker.
+    // (ES) Algoritmo del pintor: se ordenan agentes y objetos por x + y (su
+    // profundidad isométrica) y se dibujan de más lejos a más cerca, para que
+    // lo cercano tape a lo lejano.
     struct Drawable { float depth; int kind; size_t idx; };   // kind: 0 agent, 1 object
     std::vector<Drawable> drawList;
     drawList.reserve(world_.agents.size() + world_.objects.size());
     for (size_t i = 0; i < world_.agents.size(); ++i) {
-        const Vector2 &p = world_.agents[i].position;
+        const Vector2& p = world_.agents[i].position;
         drawList.push_back({ p.x + p.y, 0, i });
     }
     for (size_t j = 0; j < world_.objects.size(); ++j) {
-        const Vector2 &p = world_.objects[j].position;
+        const Vector2& p = world_.objects[j].position;
         drawList.push_back({ p.x + p.y, 1, j });
     }
     std::sort(drawList.begin(), drawList.end(),
-              [](const Drawable &a, const Drawable &b) {
-                  if (a.depth != b.depth) return a.depth < b.depth;
-                  return a.kind > b.kind;   // at a tie, object first -> agent on top
-              });
-    for (const Drawable &d : drawList) {
+        [](const Drawable& a, const Drawable& b) {
+            if (a.depth != b.depth) return a.depth < b.depth;
+            return a.kind > b.kind;   // at a tie, object first -> agent on top
+        });
+    for (const Drawable& d : drawList) {
         if (d.kind == 0) {
             drawAgent(d.idx);
-        } else {
+        }
+        else {
             drawObject(d.idx);
         }
     }
@@ -824,8 +1122,8 @@ void Game::render()
     // blocked tile is.
     if (debugMode_) {
         const SDL_Color targetColor = { 0xff, 0xd2, 0x00, 0xff };
-        const SDL_Color lineColor   = { 0x30, 0xd0, 0x30, 0xff };
-        for (const Agent &agent : world_.agents) {
+        const SDL_Color lineColor = { 0x30, 0xd0, 0x30, 0xff };
+        for (const Agent& agent : world_.agents) {
             if (!agent.hasTarget) {
                 continue;
             }
@@ -837,7 +1135,7 @@ void Game::render()
         }
 
         const SDL_Color blockColor = { 0xff, 0x20, 0x20, 0xff };
-        for (const WorldObject &obj : world_.objects) {
+        for (const WorldObject& obj : world_.objects) {
             int sx, sy;
             worldToScreen(obj.position, sx, sy);
             DebugDraw::marker(sx, sy, (int)(5 * iso_->zoomLevel), blockColor);
@@ -857,6 +1155,10 @@ void Game::render()
     SDL_RenderPresent(r);
 }
 
+// (ES) Dibuja solo las casillas visibles: proyecta las 4 esquinas de la
+// pantalla al mundo, calcula el rectángulo de casillas que las contiene
+// (con margen de 2) y pinta únicamente esas. Así el coste no depende del
+// tamaño total del mapa.
 void Game::drawGround()
 {
     // Which tiles are visible: inverse-project the four screen corners into
@@ -882,7 +1184,7 @@ void Game::drawGround()
     const int margin = 2;   // tiles of slack so edge diamonds aren't clipped
     minX = std::max(0, minX - margin);
     minY = std::max(0, minY - margin);
-    maxX = std::min(world_.widthTiles  - 1, maxX + margin);
+    maxX = std::min(world_.widthTiles - 1, maxX + margin);
     maxY = std::min(world_.heightTiles - 1, maxY + margin);
     if (minX > maxX || minY > maxY) {
         return;
@@ -891,8 +1193,8 @@ void Game::drawGround()
     float halfW = world_.tileSize * iso_->zoomLevel;
     float halfH = world_.tileSize * 0.5f * iso_->zoomLevel;
 
-    int totalTiles    = world_.widthTiles * world_.heightTiles;
-    int decalModulus  = std::max(1, totalTiles / 8);   // ~8 decals, whole map
+    int totalTiles = world_.widthTiles * world_.heightTiles;
+    int decalModulus = std::max(1, totalTiles / 8);   // ~8 decals, whole map
 
     for (int y = minY; y <= maxY; ++y) {
         for (int x = minX; x <= maxX; ++x) {
@@ -918,13 +1220,16 @@ void Game::drawGround()
     }
 }
 
+// (ES) Dibuja un agente: primero la sombra y luego el cuerpo, ambos con el
+// mismo fotograma (clip). El sprite se coloca restando el punto de anclaje
+// (los pies) para que coincida con la posición del agente.
 void Game::drawAgent(size_t index)
 {
     int sx, sy;
     worldToScreen(world_.agents[index].position, sx, sy);
 
-    const SDL_Rect *clip  = animators_[index].clip();
-    Texture        *sheet = animators_[index].sheet();
+    const SDL_Rect* clip = animators_[index].clip();
+    Texture* sheet = animators_[index].sheet();
     if (clip == nullptr || sheet == nullptr) {
         return;
     }
@@ -935,7 +1240,7 @@ void Game::drawAgent(size_t index)
     int drawY = (int)(sy - kSpriteAnchorY * iso_->zoomLevel);
 
     // Shadow first, body on top - both share the same frame grid/clip rect.
-    Texture *shadow = animators_[index].shadowSheet();
+    Texture* shadow = animators_[index].shadowSheet();
     if (shadow != nullptr) {
         shadow->textureRenderXYClipScale(drawX, drawY, &c, iso_->zoomLevel);
     }
@@ -944,9 +1249,11 @@ void Game::drawAgent(size_t index)
 
 // EXTEND: this if/else if chain is the ObjectType switch (see WorldObject.hpp)
 // - add a branch here for a new ObjectType, with its own anchor/draw logic.
+// (ES) Dibuja un objeto del mundo: casillas del tileset, columnas (cubos
+// apilados) o árboles (sprite alto anclado por la base).
 void Game::drawObject(size_t index)
 {
-    const WorldObject &obj = world_.objects[index];
+    const WorldObject& obj = world_.objects[index];
     float zoom = iso_->zoomLevel;
 
     if (obj.type == ObjectType::TilesetTile || obj.type == ObjectType::Column) {
@@ -977,15 +1284,17 @@ void Game::drawObject(size_t index)
         if (obj.type == ObjectType::Column) {
             // A tall wall = the cube tile (index 2) stacked upward. One tile wide
             // (no side overhang) but tall enough to hide an agent behind it.
+            // (ES) Muro alto: el cubo (tile 2) apilado 2 veces hacia arriba.
             SDL_Rect cube;
             setupRect(&cube, 2 * 64, 0, 64, 80);
-            const int   levels     = 2;      // wall height in cubes (tweak to taste)
+            const int   levels = 2;      // wall height in cubes (tweak to taste)
             const float levelPixels = 34.0f;  // vertical spacing between stacked cubes
             for (int level = 0; level < levels; ++level) {
                 tilesetTex_->textureRenderXYClipScale(
                     (int)drawX, (int)(drawY - level * levelPixels * zoom), &cube, zoom);
             }
-        } else {
+        }
+        else {
             SDL_Rect clip;
             setupRect(&clip, obj.tileIndex * 64, 0, 64, 80);
             tilesetTex_->textureRenderXYClipScale((int)drawX, (int)drawY, &clip, zoom);
@@ -994,7 +1303,7 @@ void Game::drawObject(size_t index)
     }
 
     // Tall billboard (tree): anchor by its base.
-    Texture *tex = treeTex_;
+    Texture* tex = treeTex_;
     if (tex == nullptr) {
         return;
     }
@@ -1008,6 +1317,9 @@ void Game::drawObject(size_t index)
         NULL, zoom);
 }
 
+// (ES) Bucle principal: mientras running_ sea true repite
+// entrada -> delta time -> actualización -> dibujado. Termina con Esc o al
+// cerrar la ventana. Bloquea hasta entonces, así que se llama la última.
 void Game::run()
 {
     while (running_) {
