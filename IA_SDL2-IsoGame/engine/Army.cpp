@@ -31,6 +31,58 @@ Army::Army(World& world, int groupId, ArmyConfig config)
     setState(State::Idle);
 }
 
+void Army::setObjectives(const std::vector<Vector2>& objectives)
+{
+    if (members_.empty()) return;
+    if (objectives.empty()) { clearObjectives(); return; }
+    objectives_ = objectives;
+    current_ = 0;
+    beginLeg();
+}
+
+void Army::addObjective(const Vector2& objective)
+{
+    if (members_.empty()) return;
+    objectives_.push_back(objective);
+
+    if (!hasObjective_) {                 // no habia ruta: empezar por este objetivo
+        current_ = objectives_.size() - 1;
+        beginLeg();
+    }
+    else if (state_ == State::Idle) {     // ya habia llegado al final: continuar
+        ++current_;
+        beginLeg();
+    }
+    else if (state_ == State::Approaching) {
+        // El objetivo actual ya no es el ultimo: pasar por el sin frenar.
+        setState(State::Marching);
+    }
+    // Si esta en Marching no hay que hacer nada: update() avanzara al llegar.
+}
+
+void Army::clearObjectives()
+{
+    objectives_.clear();
+    current_ = 0;
+    hasObjective_ = false;
+    for (size_t idx : members_) {
+        Agent& a = world_.agents[idx];
+        a.target = a.position;           // quedarse donde esta
+        a.hasTarget = true;
+    }
+    setState(State::Idle);
+}
+
+void Army::beginLeg()
+{
+    objective_ = objectives_[current_];
+    hasObjective_ = true;
+    assignFormation();
+    const bool closeToLast = isLastObjective()
+        && distance(centroid(), objective_) < config_.approachRadius;
+    setState(closeToLast ? State::Approaching : State::Marching);
+}
+
 void Army::addAgent(size_t worldIndex)
 {
     if (worldIndex >= world_.agents.size()) return;
@@ -69,9 +121,22 @@ void Army::update(float /*dt*/)
 {
     if (members_.empty() || !hasObjective_) return;
 
-    if (state_ == State::Marching && distance(centroid(), objective_) < config_.approachRadius) {
-        assignFormation();               // reasignar huecos con las posiciones actuales
-        setState(State::Approaching);    // Seek -> Arrive
+    if (state_ == State::Marching) {
+        // Objetivos intermedios (nodos de la ruta): en cuanto el centroide pasa
+        // cerca, se apunta al siguiente sin frenar. El while permite saltar
+        // varios seguidos si estan muy juntos.
+        while (!isLastObjective() &&
+            distance(centroid(), objective_) < config_.waypointPassRadius) {
+            ++current_;
+            beginLeg();                  // reasigna formacion hacia el nuevo objetivo
+        }
+
+        // Ultimo objetivo: al acercarse, Seek -> Arrive.
+        if (state_ == State::Marching && isLastObjective() &&
+            distance(centroid(), objective_) < config_.approachRadius) {
+            assignFormation();           // reasignar huecos con las posiciones actuales
+            setState(State::Approaching);
+        }
     }
     else if (state_ == State::Approaching && settled()) {
         setState(State::Idle);           // formacion completa: solo Separation
@@ -158,6 +223,25 @@ void Army::assignFormation()
         }
         next += inRow;
     }
+}
+
+// Coloca a cada soldado directamente en su hueco asignado y lo detiene.
+void Army::teleport()
+{
+    if (members_.empty()) return;
+
+    for (size_t idx : members_) {
+        Agent& a = world_.agents[idx];
+        if (!a.hasTarget) continue;      // sin hueco asignado: se queda donde esta
+        a.position = a.target;
+        a.velocity = Vector2(0.0f, 0.0f);
+    }
+
+    // Si era el ultimo objetivo, la formacion ya esta completa: pasar a Idle.
+    // Si era un objetivo intermedio, update() vera el centroide sobre el
+    // objetivo y avanzara al siguiente tramo como siempre.
+    if (hasObjective_ && isLastObjective() && state_ != State::Idle)
+        setState(State::Idle);
 }
 
 // Hueco valido: cabe el cuerpo (4 puntos de borde, como Agent::canOccupy) y no pisa otro hueco.

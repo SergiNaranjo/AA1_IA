@@ -118,7 +118,11 @@ int main(int argc, char *argv[])
     Logger::Instance()->setLoggerDirectory("logs");
     Logger::Instance()->deleteLog("runlog.txt");
 
-    const char *kMapPath = "data/maps/demo.map";
+    //const char *kMapPath = "data/maps/aa3_flags.map";
+    //const char *kMapPath = "data/maps/aa3_maze.map";
+    //const char *kMapPath = "data/maps/aa3_open.map";
+    const char *kMapPath = "data/maps/aa3_utrap.map";
+    //const char *kMapPath = "data/maps/demo.map";
     warnIfAssetsMissing(kMapPath);
 
     initSDL((char *)"IsoEngine - AI Sandbox", !wantsWindowed(argc, argv));
@@ -137,7 +141,7 @@ int main(int argc, char *argv[])
     // and optionally its own maxSpeed/radius/influence map.
     int centerX = game.world().widthTiles / 2;
     int centerY = game.world().heightTiles / 2;
-    const int spawnOffsets[12][2] = { { 0,  0 }, { -2, -2 }, {  2, -2 }, { -4, -4 }, {  0, -4 }, { 4, -4 }, { -6, -6 }, { -2, -6 }, {  2, -6 }, {  3, -6 }, {  2, 5 }, {  6, -6 } };
+    const int spawnOffsets[12][2] = { { 0,  0 }, { -1, -1 }, {  1, -1 }, { 1, 1 }, {  0, -1 }, { 0, 1 }, { 2, -1 }, { 2, 0 }, {  2, 1 }, {  3, -1 }, {  3, 0 }, {  3, 1 } };
     for (const auto& offset : spawnOffsets) {
         int tileX = centerX + offset[0];
         int tileY = centerY + offset[1];

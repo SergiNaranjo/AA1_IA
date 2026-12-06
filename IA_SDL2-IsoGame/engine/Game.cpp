@@ -633,7 +633,48 @@ void Game::calculateSelectedPath(int tileX, int tileY)
     {
         printf("Pathfinding (%s): no se ha encontrado una ruta.\n", algorithmName);
     }
+
+    // (ES) Si hay ruta, el ejército la sigue nodo a nodo. Si no la hay, conserva
+    // sus órdenes anteriores. Como esto se llama también con las teclas 1-4, al
+    // cambiar de algoritmo el ejército pasa a seguir la nueva ruta dibujada
+    // (recalculada desde su posición actual).
+    if (currentPath_.found)
+    {
+        followCurrentPath();
+    }
 }
+
+
+// (ES) Pasa la ruta (en casillas) al ejército como lista de objetivos en el
+// mundo. No se manda cada casilla: solo las "esquinas" (nodos donde cambia la
+// dirección del paso) y el destino final. Así el ejército no reasigna la
+// formación en cada casilla de un tramo recto, que haría el movimiento brusco.
+// Se omite path[0] porque es la casilla donde ya está el centroide.
+void Game::followCurrentPath()
+{
+    if (!currentPath_.found || currentPath_.path.empty())
+        return;
+
+    const std::vector<PathNode>& path = currentPath_.path;
+    std::vector<Vector2> waypoints;
+
+    for (size_t i = 1; i + 1 < path.size(); ++i)
+    {
+        int dxIn = path[i].x - path[i - 1].x;
+        int dyIn = path[i].y - path[i - 1].y;
+        int dxOut = path[i + 1].x - path[i].x;
+        int dyOut = path[i + 1].y - path[i].y;
+
+        if (dxIn != dxOut || dyIn != dyOut)   // cambio de dirección -> esquina
+            waypoints.push_back(world_.tileCenter(path[i].x, path[i].y));
+    }
+
+    // El destino siempre es el último objetivo (aquí el ejército frena y forma).
+    waypoints.push_back(world_.tileCenter(path.back().x, path.back().y));
+
+    army_.setObjectives(waypoints);
+}
+
 
 // (ES) Dibuja la ruta actual: una línea amarilla uniendo el centro de cada
 // casilla consecutiva y un cuadrado en la casilla destino.
@@ -860,17 +901,10 @@ void Game::updateMouseTarget()
     world_.worldToTile(worldPos, tileX, tileY);
     if (world_.inBounds(tileX, tileY))
     {
+        // (ES) Calcula la ruta y, si existe, el ejército la sigue nodo a nodo
+        // (ver followCurrentPath). Si no hay ruta (destino bloqueado o
+        // inalcanzable) el ejército no recibe objetivo y se queda donde está.
         calculateSelectedPath(tileX, tileY);
-
-        // (ES) Si no hay ruta (destino bloqueado o inalcanzable) el ejército
-        // no recibe objetivo y se queda donde está.
-        if (currentPath_.found)
-        {
-            // El ejército conserva su sistema de movimiento actual.
-            // (ES) La ruta calculada se dibuja y se compara por consola, pero
-            // el movimiento sigue siendo el de los steering behaviors hacia el destino.
-            army_.setObjective(world_.tileCenter(tileX, tileY));
-        }
     }
 }
 
@@ -990,6 +1024,10 @@ void Game::processInput()
 
             if (hasPathGoal_)
                 calculateSelectedPath(pathGoal_.x, pathGoal_.y);
+        }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_T)
+        {
+            army_.teleport();
         }
     }
 }

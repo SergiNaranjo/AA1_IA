@@ -30,6 +30,10 @@ struct ArmyConfig
 
     float settleDistance = 20.0f;
     float settleSpeed = 20.0f;
+
+    // Objetivos intermedios: cuando el centroide esta a menos de esta distancia
+    // se pasa al siguiente sin frenar (solo el ultimo usa Arrive y se asienta).
+    float waypointPassRadius = 96.0f;
 };
 
 class Army
@@ -39,18 +43,26 @@ public:
 
     explicit Army(World& world, int groupId = 0, ArmyConfig config = ArmyConfig());
 
+    void teleport();                                        // si alguien se atasca, se teletransporta a su posición apropiada
     void addAgent(size_t worldIndex);
     void addAllAgents();
-    void setObjective(const Vector2& objective);   // clic del raton
-    void update(float dt);                         // antes de World::update
+    void setObjective(const Vector2& objective);                  // clic: sustituye la ruta por un unico objetivo
+    void setObjectives(const std::vector<Vector2>& objectives);   // sustituye la ruta completa
+    void addObjective(const Vector2& objective);                  // anade al final (p.ej. shift+clic)
+    void clearObjectives();                                       // detiene al ejercito donde esta
+    void update(float dt);                                        // antes de World::update
 
     State   state() const { return state_; }
     bool    hasObjective() const { return hasObjective_; }
-    Vector2 objective() const { return objective_; }
+    Vector2 objective() const { return objective_; }              // objetivo actual
+    const std::vector<Vector2>& objectives() const { return objectives_; }
+    size_t  currentObjectiveIndex() const { return current_; }
+    bool    isLastObjective() const { return current_ + 1 >= objectives_.size(); }
     Vector2 centroid() const;
     size_t  size() const { return members_.size(); }
 
 private:
+    void beginLeg();   // empieza el tramo hacia objectives_[current_]
     void setState(State s);
     void applyFlockWeights(const ArmyConfig::FlockWeights& w);
     void assignFormation();
@@ -64,6 +76,8 @@ private:
 
     bool    hasObjective_ = false;
     Vector2 objective_;
+    std::vector<Vector2> objectives_;   // ruta completa
+    size_t  current_ = 0;               // indice del objetivo actual en objectives_
     State   state_ = State::Idle;
 
     std::shared_ptr<CompositeBehavior> root_, blend_, flocking_, goal_;
