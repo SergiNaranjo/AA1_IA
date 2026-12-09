@@ -141,7 +141,7 @@ int main(int argc, char *argv[])
     // and optionally its own maxSpeed/radius/influence map.
     int centerX = game.world().widthTiles / 2;
     int centerY = game.world().heightTiles / 2;
-    const int spawnOffsets[12][2] = { { 0,  0 }, { -1, -1 }, {  1, -1 }, { 1, 1 }, {  0, -1 }, { 0, 1 }, { 2, -1 }, { 2, 0 }, {  2, 1 }, {  3, -1 }, {  3, 0 }, {  3, 1 } };
+    const int spawnOffsets[4][2] = { { 0,  0 }, { -1, -1 }, {  1, -1 }, { 1, 1 } };
     for (const auto& offset : spawnOffsets) {
         int tileX = centerX + offset[0];
         int tileY = centerY + offset[1];

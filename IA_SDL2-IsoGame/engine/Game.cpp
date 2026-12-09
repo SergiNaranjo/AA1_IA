@@ -645,6 +645,85 @@ void Game::calculateSelectedPath(int tileX, int tileY)
 }
 
 
+static std::vector<Vector2> spacePathFromObstacles(World& world, const std::vector<PathNode>& path)
+{
+    const int   kSpacingRadius = 1;      // casillas a las que un obstáculo todavía empuja
+    const float kMaxShift = 2.5f;   // desplazamiento máximo, en casillas
+
+    const int W = world.widthTiles;
+    const int H = world.heightTiles;
+    const float ts = (float)world.tileSize;
+
+    std::vector<char> blocked((size_t)W * (size_t)H, 0);
+    for (const WorldObject& obj : world.objects) {
+        int tx, ty;
+        world.worldToTile(obj.position, tx, ty);
+        if (tx >= 0 && ty >= 0 && tx < W && ty < H)
+            blocked[(size_t)ty * W + tx] = 1;
+    }
+    auto inGrid = [&](int x, int y) { return x >= 0 && y >= 0 && x < W&& y < H; };
+    auto isBlocked = [&](int x, int y) { return !inGrid(x, y) || blocked[(size_t)y * W + x] != 0; };
+    auto pointBlocked = [&](const Vector2& p) {
+        int tx, ty;
+        world.worldToTile(p, tx, ty);
+        return isBlocked(tx, ty);
+    };
+    // Muestrea el segmento cada 1/4 de casilla buscando casillas bloqueadas.
+    auto segmentBlocked = [&](const Vector2& a, const Vector2& b) {
+        float dx = b.x - a.x, dy = b.y - a.y;
+        float len = std::sqrt(dx * dx + dy * dy);
+        int steps = std::max(1, (int)std::ceil(len / (ts * 0.25f)));
+        for (int s = 1; s <= steps; ++s) {
+            Vector2 p(a.x + dx * s / steps, a.y + dy * s / steps);
+            if (pointBlocked(p)) return true;
+        }
+        return false;
+    };
+
+    std::vector<Vector2> out;
+    out.reserve(path.size());
+
+    for (size_t i = 0; i < path.size(); ++i)
+    {
+        Vector2 c = world.tileCenter(path[i].x, path[i].y);
+        if (i == 0 || i + 1 == path.size()) {
+            out.push_back(c);
+            continue;
+        }
+
+        // Suma de empujes (en casillas: x/y del mundo coinciden con x/y de casilla).
+        float px = 0.0f, py = 0.0f;
+        for (int dy = -kSpacingRadius; dy <= kSpacingRadius; ++dy) {
+            for (int dx = -kSpacingRadius; dx <= kSpacingRadius; ++dx) {
+                if (dx == 0 && dy == 0) continue;
+                if (!inGrid(path[i].x + dx, path[i].y + dy) ||
+                    !blocked[(size_t)(path[i].y + dy) * W + (path[i].x + dx)]) continue;
+                float d = std::sqrt((float)(dx * dx + dy * dy));
+                if (d > (float)kSpacingRadius) continue;
+                float w = 1.0f / (d * d);
+                px += (-dx / d) * w;   // sentido contrario al obstáculo
+                py += (-dy / d) * w;
+            }
+        }
+
+        float len = std::sqrt(px * px + py * py);
+        Vector2 chosen = c;
+        if (len > 1e-4f) {
+            float mag = ts * kMaxShift * std::min(1.0f, len);
+            float ux = px / len, uy = py / len;
+            for (float scale = 1.0f; scale > 0.1f; scale -= 0.25f) {
+                Vector2 cand(c.x + ux * mag * scale, c.y + uy * mag * scale);
+                if (!pointBlocked(cand) && !segmentBlocked(out.back(), cand)) {
+                    chosen = cand;
+                    break;
+                }
+            }
+        }
+        out.push_back(chosen);
+    }
+    return out;
+}
+
 // (ES) Pasa la ruta (en casillas) al ejército como lista de objetivos en el
 // mundo. No se manda cada casilla: solo las "esquinas" (nodos donde cambia la
 // dirección del paso) y el destino final. Así el ejército no reasigna la
@@ -656,6 +735,7 @@ void Game::followCurrentPath()
         return;
 
     const std::vector<PathNode>& path = currentPath_.path;
+    const std::vector<Vector2> spaced = spacePathFromObstacles(world_, path);
     std::vector<Vector2> waypoints;
 
     for (size_t i = 1; i + 1 < path.size(); ++i)
@@ -665,8 +745,13 @@ void Game::followCurrentPath()
         int dxOut = path[i + 1].x - path[i].x;
         int dyOut = path[i + 1].y - path[i].y;
 
-        if (dxIn != dxOut || dyIn != dyOut)   // cambio de dirección -> esquina
-            waypoints.push_back(world_.tileCenter(path[i].x, path[i].y));
+        Vector2 center = world_.tileCenter(path[i].x, path[i].y);
+        bool corner = (dxIn != dxOut || dyIn != dyOut);   // cambio de dirección
+        bool displaced = std::fabs(spaced[i].x - center.x) > 0.5f ||
+            std::fabs(spaced[i].y - center.y) > 0.5f;
+
+        if (corner || displaced)
+            waypoints.push_back(spaced[i]);
     }
 
     // El destino siempre es el último objetivo (aquí el ejército frena y forma).
