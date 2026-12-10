@@ -67,6 +67,9 @@
       <Filter>Source Files\engine</Filter>
     </ClCompile>
     <ClCompile Include="Pathfinding.cpp" />
+    <ClCompile Include="TSP.cpp">
+      <Filter>Source Files\engine</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="core\deltatimer.hpp">
@@ -123,6 +126,9 @@
     <ClInclude Include="SteeringBehaviour.hpp" />
     <ClInclude Include="SteeringBehaviors.hpp" />
     <ClInclude Include="Pathfinding.hpp" />
+    <ClInclude Include="TSP.hpp">
+      <Filter>Source Files\engine</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="data\maps\demo.map">

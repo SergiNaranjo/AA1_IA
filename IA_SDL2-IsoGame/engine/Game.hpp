@@ -8,6 +8,7 @@
 #include "../iso/isoEngine.hpp"
 #include "Army.h"
 #include "Pathfinding.hpp"
+#include "TSP.hpp"
 
 // FILE: the runtime - owns the isometric engine, texture pool and World; runs
 // input -> update -> render. Only place that knows both the AI-facing World
@@ -145,6 +146,15 @@ private:
     bool         debugMode_ = false;   // F1: steering target/line + object tile markers
     bool         showGrid_ = false;   // G: code-drawn corner-dot tile grid
     size_t       selectedAgentIndex_ = 0;   // Left/Right: which agent Click targets / F1 inspects
+
+    //Sistema de banderas
+    void addFlagAtMouse();
+    void setGoalAtMouse();
+    void solveTspAndGo();
+    void drawFlags();
+    std::vector<PathNode> flags_;
+    PathNode tspGoal_;
+    bool hasTspGoal_ = false;
 };
 
 #endif // ENGINE_GAME_HPP

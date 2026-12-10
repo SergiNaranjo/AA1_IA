@@ -1114,6 +1114,26 @@ void Game::processInput()
         {
             army_.teleport();
         }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_F)
+        {
+            addFlagAtMouse();
+        }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_O)
+        {
+            setGoalAtMouse();
+        }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_RETURN)
+        {
+            solveTspAndGo();
+        }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_C)
+        {
+            flags_.clear(); hasTspGoal_ = false;
+        }
+        else if (event.type == SDL_KEYUP && event.key.keysym.scancode == SDL_SCANCODE_B)
+        {
+            Tsp::runBenchmark(world_, 11, 10);
+        }
     }
 }
 
@@ -1177,6 +1197,7 @@ void Game::render()
     // objetos y agentes.
     drawPath();
 
+    drawFlags();
     // Influence-map overlay (F1): tint each tile by the selected agent's own
     // influenceAt (Left/Right cycles which agent, when there's more than
     // one), right on top of the ground so objects/agents still draw
@@ -1451,5 +1472,69 @@ void Game::run()
         float dt = (float)DeltaTimer::Instance()->deltaTimerGetDeltatime();
         update(dt);
         render();
+    }
+}
+
+static void mouseTile(const Game* /*unused*/, int& tx, int& ty) {}   // (no hace falta, ver abajo)
+
+void Game::addFlagAtMouse()
+{
+    int mx, my; SDL_GetMouseState(&mx, &my);
+    int tx, ty; world_.worldToTile(screenToWorld(mx, my), tx, ty);
+    if (world_.isWalkable(tx, ty)) { flags_.push_back({ tx, ty }); printf("Bandera %zu en (%d,%d)\n", flags_.size(), tx, ty); }
+}
+
+void Game::setGoalAtMouse()
+{
+    int mx, my; SDL_GetMouseState(&mx, &my);
+    int tx, ty; world_.worldToTile(screenToWorld(mx, my), tx, ty);
+    if (world_.isWalkable(tx, ty)) { tspGoal_ = { tx, ty }; hasTspGoal_ = true; }
+}
+
+void Game::solveTspAndGo()
+{
+    if (flags_.empty() || army_.size() == 0) return;
+
+    Tsp::Problem p;
+    p.K = (int)flags_.size();
+    p.hasGoal = hasTspGoal_;
+    PathNode start; world_.worldToTile(army_.centroid(), start.x, start.y);
+    p.nodes.push_back(start);
+    for (auto& f : flags_) p.nodes.push_back(f);
+    if (hasTspGoal_) p.nodes.push_back(tspGoal_);
+
+    double matMs = Tsp::buildDistanceMatrix(world_, p);
+    Tsp::Result nn = Tsp::nearestNeighbor(p);
+    printf("TSP K=%d | matriz %.3f ms | vecino cercano: coste %.2f (%.4f ms)\n", p.K, matMs, nn.cost, nn.timeMs);
+
+    Tsp::Result best = nn;
+    if (p.K <= 10) {                       // por encima, la fuerza bruta no es razonable
+        Tsp::Result bf = Tsp::bruteForce(p);
+        printf("      fuerza bruta: coste %.2f (%.3f ms) | NN/optimo = %.3f\n", bf.cost, bf.timeMs, nn.cost / bf.cost);
+        best = bf;
+    }
+
+    // Reutiliza tu followCurrentPath(): le damos la ruta completa A* a traves de las banderas.
+    currentPath_ = PathResult();
+    currentPath_.path = Tsp::buildFullPath(world_, p, best.order);
+    currentPath_.found = !currentPath_.path.empty();
+    currentPath_.cost = best.cost;
+    if (currentPath_.found) {
+        pathGoal_ = currentPath_.path.back();
+        hasPathGoal_ = false;              // evita que 1-4 recalculen una ruta simple encima
+        followCurrentPath();
+    }
+}
+
+void Game::drawFlags()
+{
+    const SDL_Color red = { 0xff, 0x30, 0x30, 0xff }, green = { 0x30, 0xff, 0x30, 0xff };
+    for (auto& f : flags_) {
+        int sx, sy; worldToScreen(world_.tileCenter(f.x, f.y), sx, sy);
+        DebugDraw::marker(sx, sy, (int)(14 * iso_->zoomLevel), red);
+    }
+    if (hasTspGoal_) {
+        int sx, sy; worldToScreen(world_.tileCenter(tspGoal_.x, tspGoal_.y), sx, sy);
+        DebugDraw::marker(sx, sy, (int)(14 * iso_->zoomLevel), green);
     }
 }
