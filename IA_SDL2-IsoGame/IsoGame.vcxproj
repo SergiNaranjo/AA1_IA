@@ -88,6 +88,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="engine\Army.cpp" />
+    <ClCompile Include="engine\TSP.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="core\deltatimer.cpp" />
     <ClCompile Include="core\initclose.cpp" />
@@ -104,7 +105,6 @@
     <ClCompile Include="engine\MapLoader.cpp" />
     <ClCompile Include="engine\World.cpp" />
     <ClCompile Include="Pathfinding.cpp" />
-    <ClCompile Include="TSP.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="core\deltatimer.hpp" />
@@ -114,6 +114,7 @@
     <ClInclude Include="core\texture.hpp" />
     <ClInclude Include="core\texture_pool.hpp" />
     <ClInclude Include="engine\Army.h" />
+    <ClInclude Include="engine\TSP.hpp" />
     <ClInclude Include="iso\isoEngine.hpp" />
     <ClInclude Include="iso\isoMap.hpp" />
     <ClInclude Include="engine\Agent.hpp" />
@@ -127,7 +128,6 @@
     <ClInclude Include="Pathfinding.hpp" />
     <ClInclude Include="SteeringBehaviors.hpp" />
     <ClInclude Include="SteeringBehaviour.hpp" />
-    <ClInclude Include="TSP.hpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="data\maps\demo.map" />
