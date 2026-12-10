@@ -648,7 +648,7 @@ void Game::calculateSelectedPath(int tileX, int tileY)
 static std::vector<Vector2> spacePathFromObstacles(World& world, const std::vector<PathNode>& path)
 {
     const int   kSpacingRadius = 1;      // casillas a las que un obstáculo todavía empuja
-    const float kMaxShift = 2.5f;   // desplazamiento máximo, en casillas
+    const float kMaxShift = 1.5f;   // desplazamiento máximo, en casillas
 
     const int W = world.widthTiles;
     const int H = world.heightTiles;
