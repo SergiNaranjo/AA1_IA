@@ -6,6 +6,9 @@
 #include "Animation.hpp"
 #include "../core/texture_pool.hpp"
 #include "../iso/isoEngine.hpp"
+#include "Army.h"
+#include "Pathfinding.hpp"
+#include "TSP.hpp"
 
 // FILE: the runtime - owns the isometric engine, texture pool and World; runs
 // input -> update -> render. Only place that knows both the AI-facing World
@@ -36,17 +39,20 @@ public:
     // Summary: load size + tree/block/wall objects from a .map file (format
     // in MapLoader.hpp). Errors: a missing/malformed file logs a warning and
     // falls back to a 64x64 empty map - it does not throw or abort.
-    Game(const std::string &mapPath, int tileSize);
+    Game(const std::string& mapPath, int tileSize);
     ~Game();
 
-    World &world() { return world_; }
+    World& world() { return world_; }
+
+    Army& army() { return army_; }
+
     // Summary: the main loop - processInput/update/render every frame until
     // Esc or window-close. Blocks until then; call this last.
     void run();
 
     // Scroll the camera so the given world-space point is centred on screen.
     // Typically called once after placing the initial agent(s).
-    void centerCameraOn(const Vector2 &worldPos);
+    void centerCameraOn(const Vector2& worldPos);
 
 private:
     void init(int mapWidthTiles, int mapHeightTiles, int tileSize);
@@ -62,7 +68,7 @@ private:
     void drawObject(size_t index);
 
     // Convert a world-space position to a screen-space point (isometric).
-    void worldToScreen(const Vector2 &world, int &screenX, int &screenY) const;
+    void worldToScreen(const Vector2& world, int& screenX, int& screenY) const;
     // Inverse of worldToScreen: the world-space point currently under a given
     // screen pixel.
     Vector2 screenToWorld(int screenX, int screenY) const;
@@ -74,7 +80,7 @@ private:
     void clampCameraToMap();
     // Pure version of the maths isoEngineCenterMap uses internally: what
     // mapScroll2Dpos would centre this world point, without touching iso_.
-    point2DT mapScrollForCenterOn(const Vector2 &worldPos) const;
+    point2DT mapScrollForCenterOn(const Vector2& worldPos) const;
 
     // Animation: keep one Animator + facing per agent, in step with world_.agents.
     // IMPORTANT INVARIANT: animators_/facing_/weapons_/attacking_ below are
@@ -96,7 +102,7 @@ private:
     // window is visible and responsive (and Esc/Alt+F4 work) while the sprite
     // sheets stream in instead of showing a black "Not responding" window.
     // Inputs: what - short label for the log; progress - 0..1.
-    void     showLoadingScreen(const std::string &what, float progress);
+    void     showLoadingScreen(const std::string& what, float progress);
 
     // TAB: cycle the selected agent's weapon (rebuilds its Animator against
     // the new weapon's sheets). SPACE: play a one-shot attack on the
@@ -113,20 +119,42 @@ private:
     // (next) or -1 (previous).
     void cycleSelectedAgent(int direction);
 
+
+    void calculateSelectedPath(int tileX, int tileY);
+    // Convierte currentPath_ en waypoints (centros de casilla en las esquinas
+    // de la ruta + el destino) y se los da al ejercito con setObjectives().
+    void followCurrentPath();
+    void drawPath();
+
+    PathfindingAlgorithm selectedAlgorithm_ = PathfindingAlgorithm::ASTAR;
+    PathResult currentPath_;
+    PathNode pathStart_;
+    PathNode pathGoal_;
+    bool hasPathGoal_ = false;
     TexturePool  texturePool_;
-    isoEngineT  *iso_ = nullptr;
+    isoEngineT* iso_ = nullptr;
     World        world_;
+    Army army_{ world_ };
     std::vector<Animator> animators_;    // one per agent (index-aligned)
     std::vector<int>      facing_;        // last facing per agent (0..15)
     std::vector<Weapon>   weapons_;       // current weapon per agent
     std::vector<bool>     attacking_;     // mid one-shot attack per agent
     std::vector<Weapon>   loadedWeapons_; // whose sheets ensureWeaponTextures has loaded
-    Texture     *treeTex_    = nullptr;
-    Texture     *tilesetTex_  = nullptr;   // isotiles.png, for tile-set object sprites
+    Texture* treeTex_ = nullptr;
+    Texture* tilesetTex_ = nullptr;   // isotiles.png, for tile-set object sprites
     bool         running_ = true;
     bool         debugMode_ = false;   // F1: steering target/line + object tile markers
-    bool         showGrid_  = false;   // G: code-drawn corner-dot tile grid
+    bool         showGrid_ = false;   // G: code-drawn corner-dot tile grid
     size_t       selectedAgentIndex_ = 0;   // Left/Right: which agent Click targets / F1 inspects
+
+    //Sistema de banderas
+    void addFlagAtMouse();
+    void setGoalAtMouse();
+    void solveTspAndGo();
+    void drawFlags();
+    std::vector<PathNode> flags_;
+    PathNode tspGoal_;
+    bool hasTspGoal_ = false;
 };
 
 #endif // ENGINE_GAME_HPP
